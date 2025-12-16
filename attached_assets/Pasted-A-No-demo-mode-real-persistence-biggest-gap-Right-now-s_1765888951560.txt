@@ -1,0 +1,79 @@
+A) “No demo mode” + real persistence (biggest gap)
+
+Right now storage is in-memory (server/storage.ts). Refresh = all applications gone.
+
+Upgrade options (fastest first):
+
+SQLite (local + simple): persist to a file for demos.
+
+Postgres (cloud) + Redis (session/state) to match your diagram:
+
+For quick “free enough” dev: use a hosted Postgres/Redis free tier.
+
+Implement DbStorage alongside MemStorage and switch with an env flag.
+
+Bonus: Persist “audit trail” events (every stage change, decision reason, timestamps).
+
+B) A real “Live Processing” panel (perfect for demos)
+
+You already have a stepper + typing indicator, but judges love visible backend activity.
+
+Add:
+
+Server-Sent Events (SSE) endpoint like /api/events/:applicationId
+
+Stream events such as:
+
+sales_agent_started, crm_write_ok, kyc_check_ok, credit_policy_pass, pdf_generated, etc.
+
+UI: a right-side “Live Trace” panel with animated status chips + timestamps + latency.
+
+C) Dashboards + metrics (you asked for this explicitly)
+
+Add a /dashboard page with:
+
+Total applications, approvals, rejections
+
+Funnel conversion by stage (sales → verification → underwriting → sanction)
+
+Avg time per stage
+
+Avg underwriting decision latency
+
+“Top rejection reasons”
+
+API health/latency (OpenAI call time, PDF generation time, etc.)
+
+Backend endpoints:
+
+GET /api/metrics/summary
+
+GET /api/metrics/timeseries
+
+GET /api/metrics/funnel
+
+You already have Recharts on the frontend—perfect for charts.
+
+D) “Real-ish” external integrations (without paid contracts)
+
+A lot of “credit bureau” APIs aren’t truly free/public. The best approach for hackathon credibility:
+
+CRM (actually doable for free):
+
+Integrate HubSpot CRM API (free tier) to store lead + application stage updates.
+
+PDF generation (real):
+
+Generate a real PDF using Puppeteer (render your HTML letter → PDF)
+
+E-sign (developer sandbox):
+
+Use an e-sign provider developer account/sandbox (real workflow without production fees)
+
+Keep the architecture “plug-in ready”:
+
+server/integrations/crm/*
+
+server/integrations/esign/*
+
+server/integrations/credit/* (can remain simulated but swappable)
