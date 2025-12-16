@@ -1,0 +1,246 @@
+Upgrade the existing Loan Assistant web app to a multi-tab experience with a Sidebar (or Topbar) where each tab is a routed page. The key requirement is persistent memory across tabs: user-entered values, fetched API results, chat history, and application context must not reset when switching tabs or refreshing the page.
+
+1) Navigation + persistent state
+
+Add React Router v6 with an AppShell layout:
+
+Left Sidebar with clickable tabs (icons + labels).
+
+<Outlet /> area for tab pages.
+
+Implement a global state store using Zustand (preferred) (or Redux Toolkit) with:
+
+persist middleware to save to localStorage.
+
+One canonical object called ApplicationContext shared by all tabs:
+
+ApplicationContext = {
+  applicant: { name?, phone?, email?, incomeMonthly?, employmentType? },
+  address: { country?, pin?, postOffice?, district?, state?, city?, line1?, line2? },
+  bank: { ifsc?, bankName?, branch?, micr?, address?, city?, state? },
+  validations: {
+    pinValidated?: boolean,
+    ifscValidated?: boolean,
+    geoMismatchFlags?: string[],
+    lastCheckedAt?: string
+  },
+  chat: { sessionId, messages[] },
+  auditTrail: { events[] }  // append-only
+}
+
+
+Do NOT keep tab state only in local component state. Every tab reads/writes to the global store so switching tabs never loses data.
+
+Add “Reset Application” (clears store) + “Export Context JSON” buttons.
+
+2) Backend proxy endpoints (avoid CORS + enable logging)
+
+Create backend endpoints that call the public APIs server-side, log requests, and return normalized responses:
+
+GET /api/india/ifsc/:ifsc → calls Razorpay IFSC Toolkit https://ifsc.razorpay.com/{IFSC} 
+ifsc.razorpay.com
++1
+
+GET /api/india/pincode/:pin → calls PostalPincode https://www.postalpincode.in/api/pincode/{PIN} and normalize output 
+postalpincode.in
++1
+
+GET /api/global/postal/:country/:code → calls Zippopotam https://api.zippopotam.us/{country}/{postal-code} 
+zippopotam.us
++1
+
+Add:
+
+Structured logs for each API call: requestId, endpoint, latency, success/fail, error reason.
+
+Simple caching (in-memory LRU) for repeated lookups.
+
+3) “Attach to Chat” (context enrichment)
+
+Every tab must have a primary CTA: “Attach to Chat Context”.
+
+When clicked:
+
+Write the selected fields into ApplicationContext.
+
+Append an auditTrail event: CONTEXT_ATTACHED with details.
+
+In the Chat tab, show a “Context Chips” strip (e.g., PIN Verified, IFSC Verified, State: MH, etc.).
+
+Modify the chatbot request so that every message includes a compact, redacted summary of ApplicationContext (no sensitive raw PII in logs).
+
+The assistant should use this context to avoid re-asking (e.g., if pin and IFSC are validated, don’t ask again).
+
+Add “Explain what you used” toggle: the bot can optionally show which context fields were used to answer.
+
+4) UX requirements (must look impressive)
+
+Sidebar with smooth animations, active tab highlight, and keyboard navigation.
+
+Each tab shows:
+
+Input panel,
+
+Results panel,
+
+“Attach to Chat” button,
+
+“Live API Call Monitor” mini-card showing last call latency + status.
+
+Dark/light mode + subtle interactive background is maintained.
+
+5) Acceptance criteria
+
+Switching tabs never resets user inputs or fetched results.
+
+Refreshing the page restores everything from persisted state.
+
+Each API tab demonstrates a real request, shows latency, stores results, and can attach to the chat context.
+
+Chat uses attached context to personalize and shorten the journey.
+
+Tabs you should add (using your 3 APIs + extra India-relevant public APIs)
+A) IFSC & Disbursal Setup (Razorpay IFSC)
+
+Uses: https://ifsc.razorpay.com/{IFSC} 
+ifsc.razorpay.com
++1
+
+What it does in the tab:
+
+Input: IFSC
+
+Output: bank name, branch, address, city, state, MICR (if provided), contact (if provided)
+
+Adds a “Disbursal Readiness” badge:
+
+✅ IFSC valid
+
+⚠️ Address mismatch with PIN tab (if states differ)
+
+“Attach to Chat Context” stores bank.* + sets ifscValidated=true.
+
+B) Branch Search (optional but cool)
+
+Razorpay IFSC toolkit also supports dataset/search routes (from their repo/wiki) 
+GitHub
+
+What it does:
+
+Search by bank name + city keyword (where supported)
+
+Lets user choose a branch → auto-fills IFSC into the Disbursal tab
+
+C) India Address Autofill (PIN Code → Post Office)
+
+Uses: https://www.postalpincode.in/api/pincode/{PIN} 
+postalpincode.in
++1
+
+What it does:
+
+Input: PIN (6-digit)
+
+Output: list of post offices, district, state, delivery status
+
+User selects a Post Office → auto-fills address fields
+
+Attach stores address.pin, address.postOffice, address.district, address.state, and sets pinValidated=true.
+
+D) Post Office Search (India)
+
+PostalPincode supports lookup by post office branch name too 
+postalpincode.in
++1
+
+What it does:
+
+Input: “MG Road” / “Connaught Place” etc.
+
+Output: matching post offices with pin codes
+
+Great for users who don’t know PIN but know locality.
+
+E) Global Postal Lookup (Zippopotam)
+
+Uses: https://api.zippopotam.us/{country}/{postal-code} 
+zippopotam.us
++1
+
+What it does:
+
+Input: country code (e.g., us, de) + postal code
+
+Output: places, state/province, lat/long (if returned)
+
+Attach stores address.country, address.state, address.city (for NRI / non-India applicants).
+
+Extra India-relevant public API tabs you can add
+F) PIN Geo & Serviceability Map (data.gov.in)
+
+OGD has an “All India Pincode directory” API (needs free API key) and includes fields like latitude/longitude 
+Data.gov.in
++1
+
+Tab value:
+
+Map view (pins/heat)
+
+Serviceability check: “We currently service this area ✅/⚠️”
+
+Attach stores address.lat/lon (if available) + serviceability flag.
+
+G) Consistency Checker (PIN vs IFSC)
+
+Uses outputs from tabs A + C
+Tab value:
+
+Detects mismatch: IFSC branch state vs PIN state
+
+Flags potential fraud / typo
+
+Generates a short “Fix suggestion”: “Your PIN is in UP but your bank branch is in MH—confirm which one is correct.”
+
+Attach stores validations.geoMismatchFlags[]
+
+H) Auto Context Summary (What the bot knows)
+
+Uses global store
+Tab value:
+
+Shows an “LLM context packet” preview (redacted)
+
+Toggle: “Explain decisions using these fields”
+
+Helps judges see transparency: exactly what inputs drove the result.
+
+I) Live API Telemetry (per session)
+
+Uses backend logs
+Tab value:
+
+Timeline of API calls: endpoint, latency, retries, cached hit
+
+Very demo-friendly “live processing” view
+
+Attach stores nothing, but increases trust.
+
+How these tabs help the chatbot (explicit behavior you should ask Replit to implement)
+
+When the user attaches context:
+
+The Sales agent should:
+
+Use PIN/district/state to personalize (“Offers in your region…”), and stop re-asking address basics.
+
+The Verification agent should:
+
+Confirm only mismatches (PIN vs IFSC mismatch) instead of asking everything again.
+
+The Underwriting agent should:
+
+Use validated location/bank info to pick the right checklist (“Need bank statement? salary slip?”).
+
+The Sanction agent should:
+
+Auto-fill the sanction letter with verified branch/address fields.
