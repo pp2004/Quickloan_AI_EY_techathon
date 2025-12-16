@@ -5,7 +5,16 @@ import { GoogleGenAI } from "@google/genai";
 // - Note that the newest Gemini model series is "gemini-2.5-flash" or gemini-2.5-pro"
 //   - do not change this unless explicitly requested by the user
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
+let ai: GoogleGenAI | null = null;
+
+if (process.env.GEMINI_API_KEY) {
+  ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  console.log("[Gemini AI] Initialized with API key");
+} else {
+  console.warn("[Gemini AI] GEMINI_API_KEY not set - AI features will use fallback responses");
+}
+
+export const isGeminiConfigured = (): boolean => ai !== null;
 
 export interface ChatMessage {
   role: "user" | "model";
@@ -22,6 +31,10 @@ export async function generateChatResponse(
   userMessage: string,
   options: GeminiChatOptions = {}
 ): Promise<string> {
+  if (!ai) {
+    throw new Error("Gemini AI not configured - GEMINI_API_KEY required");
+  }
+
   const { systemInstruction, history = [], jsonResponse = false } = options;
 
   const contents = [
@@ -42,6 +55,10 @@ export async function generateChatResponse(
 }
 
 export async function generateContent(prompt: string): Promise<string> {
+  if (!ai) {
+    throw new Error("Gemini AI not configured - GEMINI_API_KEY required");
+  }
+
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
     contents: prompt,

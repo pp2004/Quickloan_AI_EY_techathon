@@ -1,14 +1,17 @@
 import { useState, useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { Link } from "wouter";
 import type { ChatMessage, ProcessStage, LoanApplication, ChatResponse } from "@shared/schema";
 import { ChatInterface } from "@/components/ChatInterface";
 import { ProcessStepper } from "@/components/ProcessStepper";
 import { AnimatedBackground } from "@/components/AnimatedBackground";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { LiveTrace } from "@/components/LiveTrace";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
-import { Wallet, Shield, Clock, ArrowRight } from "lucide-react";
+import { Wallet, Shield, Clock, ArrowRight, BarChart3 } from "lucide-react";
 
 const initialStages: ProcessStage[] = [
   { id: "sales", name: "Requirements", description: "Collecting loan details", status: "pending", agent: "sales" },
@@ -92,6 +95,12 @@ export default function LoanApplication() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Link href="/dashboard">
+              <Button variant="outline" size="sm" className="gap-2" data-testid="button-dashboard">
+                <BarChart3 className="w-4 h-4" />
+                <span className="hidden sm:inline">Dashboard</span>
+              </Button>
+            </Link>
             {application?.status === "approved" && (
               <Badge variant="default" className="bg-chart-2 text-white">
                 Approved
@@ -124,6 +133,10 @@ export default function LoanApplication() {
           </Card>
 
           <aside className="hidden lg:flex flex-col gap-4 w-80">
+            <div className="h-64">
+              <LiveTrace applicationId={applicationId || null} />
+            </div>
+
             <Card className="p-4">
               <h3 className="font-semibold mb-3 flex items-center gap-2">
                 <Shield className="w-4 h-4 text-chart-2" />

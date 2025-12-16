@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { orchestrateConversation } from "./agents/orchestrator";
 import { chatRequestSchema, type ChatMessage } from "@shared/schema";
 import { getDefaultStages, updateStagesForCurrentStage } from "./agents/types";
+import { processingEvents, type ProcessingEvent } from "./services/eventEmitter";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -88,6 +89,198 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Get Messages Error:", error);
       res.status(500).json({ error: "Failed to fetch messages" });
+    }
+  });
+
+  app.get("/api/events/:applicationId", (req, res) => {
+    const { applicationId } = req.params;
+    
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    
+    res.write(`data: ${JSON.stringify({ type: "connected", applicationId, timestamp: Date.now() })}\n\n`);
+
+    const eventHandler = (event: ProcessingEvent) => {
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+
+    processingEvents.on(`application:${applicationId}`, eventHandler);
+
+    const heartbeat = setInterval(() => {
+      res.write(`: heartbeat\n\n`);
+    }, 15000);
+
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      processingEvents.off(`application:${applicationId}`, eventHandler);
+    });
+  });
+
+  app.get("/api/application/:id/audit", async (req, res) => {
+    try {
+      const events = await storage.getAuditEvents(req.params.id);
+      res.json({ events });
+    } catch (error) {
+      console.error("Get Audit Events Error:", error);
+      res.status(500).json({ error: "Failed to fetch audit events" });
+    }
+  });
+
+  app.get("/api/metrics/summary", async (req, res) => {
+    try {
+      const allApplications = await storage.getAllApplications();
+      
+      const total = allApplications.length;
+      const approved = allApplications.filter(a => a.status === "approved").length;
+      const rejected = allApplications.filter(a => a.status === "rejected").length;
+      const inProgress = allApplications.filter(a => a.status === "in_progress").length;
+      const pending = allApplications.filter(a => a.status === "pending").length;
+
+      const totalApprovedAmount = allApplications
+        .filter(a => a.status === "approved" && a.approvedAmount)
+        .reduce((sum, a) => sum + (a.approvedAmount || 0), 0);
+
+      const avgCreditScore = allApplications
+        .filter(a => a.creditScore)
+        .reduce((sum, a, _, arr) => sum + (a.creditScore || 0) / arr.length, 0);
+
+      res.json({
+        total,
+        approved,
+        rejected,
+        inProgress,
+        pending,
+        approvalRate: total > 0 ? Math.round((approved / total) * 100) : 0,
+        totalApprovedAmount,
+        avgCreditScore: Math.round(avgCreditScore),
+      });
+    } catch (error) {
+      console.error("Metrics Summary Error:", error);
+      res.status(500).json({ error: "Failed to fetch metrics" });
+    }
+  });
+
+  app.get("/api/metrics/funnel", async (req, res) => {
+    try {
+      const allApplications = await storage.getAllApplications();
+      
+      const stages = {
+        sales: 0,
+        verification: 0,
+        underwriting: 0,
+        sanction: 0,
+        completed: 0,
+        rejected: 0,
+      };
+
+      allApplications.forEach(app => {
+        const stage = app.currentStage as keyof typeof stages;
+        if (stage in stages) {
+          stages[stage]++;
+        }
+        if (app.currentStage === "verification" || app.currentStage === "underwriting" || 
+            app.currentStage === "sanction" || app.currentStage === "completed") {
+          stages.sales++;
+        }
+        if (app.currentStage === "underwriting" || app.currentStage === "sanction" || 
+            app.currentStage === "completed") {
+          stages.verification++;
+        }
+        if (app.currentStage === "sanction" || app.currentStage === "completed") {
+          stages.underwriting++;
+        }
+        if (app.currentStage === "completed") {
+          stages.sanction++;
+        }
+      });
+
+      const funnel = [
+        { stage: "Sales", count: allApplications.length, percentage: 100 },
+        { stage: "Verification", count: stages.verification, percentage: allApplications.length > 0 ? Math.round((stages.verification / allApplications.length) * 100) : 0 },
+        { stage: "Underwriting", count: stages.underwriting, percentage: allApplications.length > 0 ? Math.round((stages.underwriting / allApplications.length) * 100) : 0 },
+        { stage: "Sanction", count: stages.sanction, percentage: allApplications.length > 0 ? Math.round((stages.sanction / allApplications.length) * 100) : 0 },
+        { stage: "Completed", count: stages.completed, percentage: allApplications.length > 0 ? Math.round((stages.completed / allApplications.length) * 100) : 0 },
+      ];
+
+      res.json({ funnel, rejected: stages.rejected });
+    } catch (error) {
+      console.error("Metrics Funnel Error:", error);
+      res.status(500).json({ error: "Failed to fetch funnel metrics" });
+    }
+  });
+
+  app.get("/api/metrics/timeseries", async (req, res) => {
+    try {
+      const allApplications = await storage.getAllApplications();
+      
+      const now = Date.now();
+      const dayMs = 24 * 60 * 60 * 1000;
+      const last7Days: Record<string, { applications: number; approved: number; rejected: number }> = {};
+      
+      for (let i = 6; i >= 0; i--) {
+        const date = new Date(now - i * dayMs);
+        const key = date.toISOString().split("T")[0];
+        last7Days[key] = { applications: 0, approved: 0, rejected: 0 };
+      }
+
+      allApplications.forEach(app => {
+        const date = new Date(app.createdAt).toISOString().split("T")[0];
+        if (last7Days[date]) {
+          last7Days[date].applications++;
+          if (app.status === "approved") last7Days[date].approved++;
+          if (app.status === "rejected") last7Days[date].rejected++;
+        }
+      });
+
+      const timeseries = Object.entries(last7Days).map(([date, data]) => ({
+        date,
+        ...data,
+      }));
+
+      res.json({ timeseries });
+    } catch (error) {
+      console.error("Metrics Timeseries Error:", error);
+      res.status(500).json({ error: "Failed to fetch timeseries metrics" });
+    }
+  });
+
+  app.get("/api/metrics/rejection-reasons", async (req, res) => {
+    try {
+      const rejectedApps = await storage.getApplicationsByStatus("rejected");
+      
+      const reasons: Record<string, number> = {
+        "Low Credit Score": 0,
+        "High Debt-to-Income Ratio": 0,
+        "Insufficient Income": 0,
+        "KYC Verification Failed": 0,
+        "Other": 0,
+      };
+
+      rejectedApps.forEach(app => {
+        if (app.creditScore && app.creditScore < 600) {
+          reasons["Low Credit Score"]++;
+        } else if (app.debtToIncomeRatio && app.debtToIncomeRatio > 50) {
+          reasons["High Debt-to-Income Ratio"]++;
+        } else if (!app.kycVerified) {
+          reasons["KYC Verification Failed"]++;
+        } else if (app.monthlyIncome && app.requestedAmount && app.monthlyIncome * 10 < app.requestedAmount) {
+          reasons["Insufficient Income"]++;
+        } else {
+          reasons["Other"]++;
+        }
+      });
+
+      const rejectionReasons = Object.entries(reasons)
+        .map(([reason, count]) => ({ reason, count }))
+        .filter(r => r.count > 0)
+        .sort((a, b) => b.count - a.count);
+
+      res.json({ rejectionReasons, total: rejectedApps.length });
+    } catch (error) {
+      console.error("Rejection Reasons Error:", error);
+      res.status(500).json({ error: "Failed to fetch rejection reasons" });
     }
   });
 

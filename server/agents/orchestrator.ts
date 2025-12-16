@@ -4,6 +4,7 @@ import { verificationAgent } from "./verificationAgent";
 import { underwritingAgent } from "./underwritingAgent";
 import { sanctionAgent } from "./sanctionAgent";
 import { getDefaultStages, updateStagesForCurrentStage, type AgentContext, type AgentResponse } from "./types";
+import { processingEvents } from "../services/eventEmitter";
 
 export interface OrchestratorResult {
   response: ChatMessage;
@@ -31,19 +32,65 @@ export async function orchestrateConversation(
   switch (currentStage) {
     case "greeting":
     case "sales":
-      agentResponse = await salesAgent.process(context);
+      processingEvents.emitAgentStart(application.id, "sales");
+      try {
+        agentResponse = await salesAgent.process(context);
+        processingEvents.emitAgentComplete(application.id, "sales", { 
+          dataCollected: Object.keys(agentResponse.updatedApplication || {}).length 
+        });
+      } catch (error) {
+        processingEvents.emitAgentError(application.id, "sales", String(error));
+        throw error;
+      }
       currentAgent = "sales";
       break;
     case "verification":
-      agentResponse = await verificationAgent.process(context);
+      processingEvents.emitAgentStart(application.id, "verification");
+      try {
+        agentResponse = await verificationAgent.process(context);
+        if (agentResponse.updatedApplication?.kycVerified !== undefined) {
+          processingEvents.emitKYCCheck(application.id, agentResponse.updatedApplication.kycVerified);
+        }
+        if (agentResponse.updatedApplication?.creditScore) {
+          processingEvents.emitCreditCheck(application.id, agentResponse.updatedApplication.creditScore);
+        }
+        processingEvents.emitAgentComplete(application.id, "verification");
+      } catch (error) {
+        processingEvents.emitAgentError(application.id, "verification", String(error));
+        throw error;
+      }
       currentAgent = "verification";
       break;
     case "underwriting":
-      agentResponse = await underwritingAgent.process(context);
+      processingEvents.emitAgentStart(application.id, "underwriting");
+      try {
+        agentResponse = await underwritingAgent.process(context);
+        if (agentResponse.updatedApplication?.underwritingPassed !== undefined) {
+          processingEvents.emitUnderwritingDecision(
+            application.id, 
+            agentResponse.updatedApplication.underwritingPassed,
+            agentResponse.updatedApplication.approvedAmount
+          );
+        }
+        processingEvents.emitAgentComplete(application.id, "underwriting");
+      } catch (error) {
+        processingEvents.emitAgentError(application.id, "underwriting", String(error));
+        throw error;
+      }
       currentAgent = "underwriting";
       break;
     case "sanction":
-      agentResponse = await sanctionAgent.process(context);
+      processingEvents.emitAgentStart(application.id, "sanction");
+      try {
+        processingEvents.emitPDFGeneration(application.id, "started");
+        agentResponse = await sanctionAgent.process(context);
+        processingEvents.emitPDFGeneration(application.id, "completed");
+        processingEvents.emitAgentComplete(application.id, "sanction");
+      } catch (error) {
+        processingEvents.emitPDFGeneration(application.id, "error");
+        processingEvents.emitAgentError(application.id, "sanction", String(error));
+        throw error;
+      }
       currentAgent = "sanction";
       break;
     case "completed":
@@ -63,11 +110,17 @@ export async function orchestrateConversation(
       currentAgent = "orchestrator";
       break;
     default:
+      processingEvents.emitAgentStart(application.id, "sales");
       agentResponse = await salesAgent.process(context);
+      processingEvents.emitAgentComplete(application.id, "sales");
       currentAgent = "sales";
   }
 
   const newStage = agentResponse.nextStage || currentStage;
+  
+  if (newStage !== currentStage) {
+    processingEvents.emitStageChange(application.id, currentStage, newStage);
+  }
   
   const updatedApplication: LoanApplication = {
     ...application,

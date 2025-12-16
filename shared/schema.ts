@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { pgTable, text, integer, boolean, timestamp, jsonb, serial, real } from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+import { createInsertSchema } from "drizzle-zod";
 
 export const LoanStage = {
   GREETING: "greeting",
@@ -30,6 +33,81 @@ export const MessageRole = {
 
 export type MessageRoleType = (typeof MessageRole)[keyof typeof MessageRole];
 
+// Database Tables
+export const loanApplications = pgTable("loan_applications", {
+  id: text("id").primaryKey(),
+  fullName: text("full_name"),
+  email: text("email"),
+  phone: text("phone"),
+  panNumber: text("pan_number"),
+  aadharNumber: text("aadhar_number"),
+  dateOfBirth: text("date_of_birth"),
+  employmentType: text("employment_type"),
+  monthlyIncome: integer("monthly_income"),
+  requestedAmount: integer("requested_amount"),
+  loanPurpose: text("loan_purpose"),
+  loanTenure: integer("loan_tenure"),
+  creditScore: integer("credit_score"),
+  debtToIncomeRatio: real("debt_to_income_ratio"),
+  kycVerified: boolean("kyc_verified").default(false),
+  underwritingPassed: boolean("underwriting_passed"),
+  approvedAmount: integer("approved_amount"),
+  interestRate: real("interest_rate"),
+  emi: integer("emi"),
+  currentStage: text("current_stage").default("greeting"),
+  status: text("status").default("in_progress"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const chatMessages = pgTable("chat_messages", {
+  id: serial("id").primaryKey(),
+  messageId: text("message_id").notNull(),
+  applicationId: text("application_id").notNull().references(() => loanApplications.id),
+  role: text("role").notNull(),
+  content: text("content").notNull(),
+  agent: text("agent"),
+  timestamp: timestamp("timestamp").defaultNow(),
+  quickReplies: jsonb("quick_replies"),
+  documentUrl: text("document_url"),
+  documentType: text("document_type"),
+});
+
+export const auditEvents = pgTable("audit_events", {
+  id: serial("id").primaryKey(),
+  applicationId: text("application_id").notNull().references(() => loanApplications.id),
+  eventType: text("event_type").notNull(),
+  previousStage: text("previous_stage"),
+  newStage: text("new_stage"),
+  previousStatus: text("previous_status"),
+  newStatus: text("new_status"),
+  agent: text("agent"),
+  details: jsonb("details"),
+  latencyMs: integer("latency_ms"),
+  timestamp: timestamp("timestamp").defaultNow(),
+});
+
+// Relations
+export const loanApplicationsRelations = relations(loanApplications, ({ many }) => ({
+  messages: many(chatMessages),
+  auditEvents: many(auditEvents),
+}));
+
+export const chatMessagesRelations = relations(chatMessages, ({ one }) => ({
+  application: one(loanApplications, {
+    fields: [chatMessages.applicationId],
+    references: [loanApplications.id],
+  }),
+}));
+
+export const auditEventsRelations = relations(auditEvents, ({ one }) => ({
+  application: one(loanApplications, {
+    fields: [auditEvents.applicationId],
+    references: [loanApplications.id],
+  }),
+}));
+
+// Zod schemas for validation
 export const chatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(["user", "assistant", "system"]),
@@ -45,24 +123,24 @@ export type ChatMessage = z.infer<typeof chatMessageSchema>;
 
 export const loanApplicationSchema = z.object({
   id: z.string(),
-  fullName: z.string().optional(),
-  email: z.string().email().optional(),
-  phone: z.string().optional(),
-  panNumber: z.string().optional(),
-  aadharNumber: z.string().optional(),
-  dateOfBirth: z.string().optional(),
-  employmentType: z.enum(["salaried", "self-employed", "business"]).optional(),
-  monthlyIncome: z.number().optional(),
-  requestedAmount: z.number().optional(),
-  loanPurpose: z.string().optional(),
-  loanTenure: z.number().optional(),
-  creditScore: z.number().optional(),
-  debtToIncomeRatio: z.number().optional(),
+  fullName: z.string().optional().nullable(),
+  email: z.string().email().optional().nullable(),
+  phone: z.string().optional().nullable(),
+  panNumber: z.string().optional().nullable(),
+  aadharNumber: z.string().optional().nullable(),
+  dateOfBirth: z.string().optional().nullable(),
+  employmentType: z.enum(["salaried", "self-employed", "business"]).optional().nullable(),
+  monthlyIncome: z.number().optional().nullable(),
+  requestedAmount: z.number().optional().nullable(),
+  loanPurpose: z.string().optional().nullable(),
+  loanTenure: z.number().optional().nullable(),
+  creditScore: z.number().optional().nullable(),
+  debtToIncomeRatio: z.number().optional().nullable(),
   kycVerified: z.boolean().default(false),
-  underwritingPassed: z.boolean().optional(),
-  approvedAmount: z.number().optional(),
-  interestRate: z.number().optional(),
-  emi: z.number().optional(),
+  underwritingPassed: z.boolean().optional().nullable(),
+  approvedAmount: z.number().optional().nullable(),
+  interestRate: z.number().optional().nullable(),
+  emi: z.number().optional().nullable(),
   currentStage: z.string().default("greeting"),
   status: z.enum(["pending", "approved", "rejected", "in_progress"]).default("in_progress"),
   createdAt: z.number(),
@@ -71,13 +149,26 @@ export const loanApplicationSchema = z.object({
 
 export type LoanApplication = z.infer<typeof loanApplicationSchema>;
 
-export const insertLoanApplicationSchema = loanApplicationSchema.omit({
-  id: true,
+export const insertLoanApplicationSchema = createInsertSchema(loanApplications).omit({
   createdAt: true,
   updatedAt: true,
 });
 
 export type InsertLoanApplication = z.infer<typeof insertLoanApplicationSchema>;
+
+export const insertChatMessageSchema = createInsertSchema(chatMessages).omit({
+  id: true,
+  timestamp: true,
+});
+
+export type InsertChatMessage = z.infer<typeof insertChatMessageSchema>;
+
+export const insertAuditEventSchema = createInsertSchema(auditEvents).omit({
+  id: true,
+  timestamp: true,
+});
+
+export type InsertAuditEvent = z.infer<typeof insertAuditEventSchema>;
 
 export const agentStateSchema = z.object({
   agent: z.string(),
@@ -113,6 +204,23 @@ export const chatResponseSchema = z.object({
 
 export type ChatResponse = z.infer<typeof chatResponseSchema>;
 
+export const auditEventSchema = z.object({
+  id: z.number(),
+  applicationId: z.string(),
+  eventType: z.string(),
+  previousStage: z.string().optional().nullable(),
+  newStage: z.string().optional().nullable(),
+  previousStatus: z.string().optional().nullable(),
+  newStatus: z.string().optional().nullable(),
+  agent: z.string().optional().nullable(),
+  details: z.any().optional().nullable(),
+  latencyMs: z.number().optional().nullable(),
+  timestamp: z.date(),
+});
+
+export type AuditEvent = z.infer<typeof auditEventSchema>;
+
+// Legacy exports for compatibility
 export const users = {
   id: "",
   username: "",
