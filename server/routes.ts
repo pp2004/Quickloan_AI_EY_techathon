@@ -6,6 +6,22 @@ import { chatRequestSchema, type ChatMessage } from "@shared/schema";
 import { getDefaultStages, updateStagesForCurrentStage } from "./agents/types";
 import { processingEvents, type ProcessingEvent } from "./services/eventEmitter";
 
+const apiCache = new Map<string, { data: unknown; timestamp: number }>();
+const CACHE_TTL = 5 * 60 * 1000;
+
+function getCached<T>(key: string): T | null {
+  const cached = apiCache.get(key);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+    return cached.data as T;
+  }
+  apiCache.delete(key);
+  return null;
+}
+
+function setCache(key: string, data: unknown): void {
+  apiCache.set(key, { data, timestamp: Date.now() });
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -482,6 +498,178 @@ export async function registerRoutes(
 
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", timestamp: Date.now() });
+  });
+
+  app.get("/api/india/ifsc/:ifsc", async (req, res) => {
+    const { ifsc } = req.params;
+    const start = Date.now();
+    
+    try {
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(ifsc)) {
+        return res.json({
+          ifsc: ifsc.toUpperCase(),
+          bankName: "",
+          branch: "",
+          valid: false,
+        });
+      }
+
+      const cacheKey = `ifsc:${ifsc.toUpperCase()}`;
+      const cached = getCached<any>(cacheKey);
+      if (cached) {
+        console.log(`[IFSC API] Cache hit for ${ifsc} in ${Date.now() - start}ms`);
+        return res.json(cached);
+      }
+
+      const response = await fetch(`https://ifsc.razorpay.com/${ifsc.toUpperCase()}`);
+      const latency = Date.now() - start;
+      
+      if (!response.ok) {
+        console.log(`[IFSC API] Not found: ${ifsc} in ${latency}ms`);
+        return res.json({
+          ifsc: ifsc.toUpperCase(),
+          bankName: "",
+          branch: "",
+          valid: false,
+        });
+      }
+
+      const data = await response.json();
+      const result = {
+        ifsc: data.IFSC,
+        bankName: data.BANK,
+        branch: data.BRANCH,
+        address: data.ADDRESS,
+        city: data.CITY,
+        state: data.STATE,
+        micr: data.MICR || undefined,
+        contact: data.CONTACT || undefined,
+        valid: true,
+      };
+
+      setCache(cacheKey, result);
+      console.log(`[IFSC API] Success: ${ifsc} in ${latency}ms`);
+      res.json(result);
+    } catch (error) {
+      console.error(`[IFSC API] Error for ${ifsc}:`, error);
+      res.json({
+        ifsc: ifsc.toUpperCase(),
+        bankName: "",
+        branch: "",
+        valid: false,
+      });
+    }
+  });
+
+  app.get("/api/india/pincode/:pin", async (req, res) => {
+    const { pin } = req.params;
+    const start = Date.now();
+    
+    try {
+      if (!/^\d{6}$/.test(pin)) {
+        return res.json({
+          pin,
+          postOffices: [],
+          valid: false,
+        });
+      }
+
+      const cacheKey = `pin:${pin}`;
+      const cached = getCached<any>(cacheKey);
+      if (cached) {
+        console.log(`[Pincode API] Cache hit for ${pin} in ${Date.now() - start}ms`);
+        return res.json(cached);
+      }
+
+      const response = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
+      const latency = Date.now() - start;
+      const data = await response.json();
+
+      if (!data[0] || data[0].Status !== "Success" || !data[0].PostOffice) {
+        console.log(`[Pincode API] Not found: ${pin} in ${latency}ms`);
+        return res.json({
+          pin,
+          postOffices: [],
+          valid: false,
+        });
+      }
+
+      const result = {
+        pin,
+        postOffices: data[0].PostOffice.map((po: any) => ({
+          name: po.Name,
+          branchType: po.BranchType,
+          deliveryStatus: po.DeliveryStatus,
+          district: po.District,
+          state: po.State,
+        })),
+        valid: true,
+      };
+
+      setCache(cacheKey, result);
+      console.log(`[Pincode API] Success: ${pin} with ${result.postOffices.length} offices in ${latency}ms`);
+      res.json(result);
+    } catch (error) {
+      console.error(`[Pincode API] Error for ${pin}:`, error);
+      res.json({
+        pin,
+        postOffices: [],
+        valid: false,
+      });
+    }
+  });
+
+  app.get("/api/global/postal/:country/:code", async (req, res) => {
+    const { country, code } = req.params;
+    const start = Date.now();
+    
+    try {
+      const cacheKey = `postal:${country}:${code}`;
+      const cached = getCached<any>(cacheKey);
+      if (cached) {
+        console.log(`[Global Postal API] Cache hit for ${country}/${code} in ${Date.now() - start}ms`);
+        return res.json(cached);
+      }
+
+      const response = await fetch(`https://api.zippopotam.us/${country.toLowerCase()}/${code}`);
+      const latency = Date.now() - start;
+
+      if (!response.ok) {
+        console.log(`[Global Postal API] Not found: ${country}/${code} in ${latency}ms`);
+        return res.json({
+          country: country.toUpperCase(),
+          postalCode: code,
+          places: [],
+          valid: false,
+        });
+      }
+
+      const data = await response.json();
+      const result = {
+        country: data.country || country.toUpperCase(),
+        postalCode: data["post code"] || code,
+        places: (data.places || []).map((place: any) => ({
+          name: place["place name"],
+          state: place.state,
+          stateCode: place["state abbreviation"],
+          latitude: place.latitude,
+          longitude: place.longitude,
+        })),
+        valid: true,
+      };
+
+      setCache(cacheKey, result);
+      console.log(`[Global Postal API] Success: ${country}/${code} with ${result.places.length} places in ${latency}ms`);
+      res.json(result);
+    } catch (error) {
+      console.error(`[Global Postal API] Error for ${country}/${code}:`, error);
+      res.json({
+        country: country.toUpperCase(),
+        postalCode: code,
+        places: [],
+        valid: false,
+      });
+    }
   });
 
   return httpServer;

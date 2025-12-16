@@ -220,6 +220,58 @@ export const auditEventSchema = z.object({
 
 export type AuditEvent = z.infer<typeof auditEventSchema>;
 
+// API Response schemas for external integrations
+export const ifscResponseSchema = z.object({
+  ifsc: z.string(),
+  bankName: z.string(),
+  branch: z.string(),
+  address: z.string().optional(),
+  city: z.string().optional(),
+  state: z.string().optional(),
+  micr: z.string().optional(),
+  contact: z.string().optional(),
+  valid: z.boolean(),
+});
+
+export type IFSCResponse = z.infer<typeof ifscResponseSchema>;
+
+export const pincodeResponseSchema = z.object({
+  pin: z.string(),
+  postOffices: z.array(z.object({
+    name: z.string(),
+    branchType: z.string().optional(),
+    deliveryStatus: z.string().optional(),
+    district: z.string(),
+    state: z.string(),
+  })),
+  valid: z.boolean(),
+});
+
+export type PincodeResponse = z.infer<typeof pincodeResponseSchema>;
+
+export const globalPostalResponseSchema = z.object({
+  country: z.string(),
+  postalCode: z.string(),
+  places: z.array(z.object({
+    name: z.string(),
+    state: z.string().optional(),
+    stateCode: z.string().optional(),
+    latitude: z.string().optional(),
+    longitude: z.string().optional(),
+  })),
+  valid: z.boolean(),
+});
+
+export type GlobalPostalResponse = z.infer<typeof globalPostalResponseSchema>;
+
+export const contextAttachmentSchema = z.object({
+  source: z.string(),
+  data: z.record(z.unknown()),
+  timestamp: z.number(),
+});
+
+export type ContextAttachment = z.infer<typeof contextAttachmentSchema>;
+
 // Legacy exports for compatibility
 export const users = {
   id: "",
