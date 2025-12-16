@@ -1,8 +1,5 @@
-import OpenAI from "openai";
+import { generateChatResponse, type ChatMessage as GeminiMessage } from "../services/gemini";
 import type { Agent, AgentContext, AgentResponse } from "./types";
-
-// the newest OpenAI model is "gpt-5" which was released August 7, 2025. do not change this unless explicitly requested by the user
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 function parseAmount(text: string): number | null {
   const cleaned = text.replace(/[Rs.,₹\s]/gi, "").replace(/lakh/gi, "00000").replace(/lac/gi, "00000");
@@ -75,21 +72,18 @@ Respond with JSON in this format:
 }`;
 
     try {
-      const response = await openai.chat.completions.create({
-        model: "gpt-5",
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...conversationHistory.slice(-10).map(m => ({
-            role: m.role as "user" | "assistant",
-            content: m.content
-          })),
-          { role: "user", content: userMessage }
-        ],
-        response_format: { type: "json_object" },
-        max_completion_tokens: 1024,
+      const history: GeminiMessage[] = conversationHistory.slice(-10).map(m => ({
+        role: m.role === "user" ? "user" : "model",
+        parts: [{ text: m.content }]
+      }));
+
+      const responseText = await generateChatResponse(userMessage, {
+        systemInstruction: systemPrompt,
+        history,
+        jsonResponse: true,
       });
 
-      const result = JSON.parse(response.choices[0].message.content || "{}");
+      const result = JSON.parse(responseText || "{}");
       
       const updatedApp: Partial<typeof application> = {};
       if (result.extractedData) {
