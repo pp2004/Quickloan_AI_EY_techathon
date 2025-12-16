@@ -1,4 +1,4 @@
-import { generateChatResponse, type ChatMessage as GeminiMessage } from "../services/gemini";
+import { generateChatResponse, type ChatMessage as OpenAIMessage } from "../services/openai";
 import type { Agent, AgentContext, AgentResponse } from "./types";
 
 function simulateKYCVerification(panNumber?: string, aadharNumber?: string): {
@@ -49,7 +49,7 @@ Respond with JSON:
 }`;
 
       try {
-        const history: GeminiMessage[] = conversationHistory.slice(-6).map(m => ({
+        const history: OpenAIMessage[] = conversationHistory.slice(-6).map(m => ({
           role: m.role === "user" ? "user" : "model",
           parts: [{ text: m.content }]
         }));

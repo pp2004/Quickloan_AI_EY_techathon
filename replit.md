@@ -9,7 +9,7 @@ The application unifies fragmented loan processes into a single, automated exper
 ## Recent Changes (December 2024)
 
 ### Major Updates
-- **Gemini AI Integration**: Switched from OpenAI to Google Gemini API for all AI agents
+- **OpenAI Integration**: Using OpenAI API with gpt-4o-mini model for all AI agents (switched from Gemini for cost efficiency)
 - **PostgreSQL Persistence**: Full database storage with Drizzle ORM, replacing in-memory storage
 - **Audit Trail**: Comprehensive logging of all stage changes and decisions
 - **Live Processing Panel**: Real-time SSE-based event streaming for demo visibility
@@ -72,7 +72,7 @@ Preferred communication style: Simple, everyday language.
 - **Underwriting Agent**: Performs credit assessment and eligibility checks
 - **Sanction Agent**: Generates loan offers and sanction letters
 
-**AI Integration**: Google Gemini API (`@google/genai`) for natural language processing. Requires `GEMINI_API_KEY` environment variable.
+**AI Integration**: OpenAI API (`openai`) with gpt-4o-mini model for natural language processing. Requires `OPENAI_API_KEY` environment variable.
 
 **Storage**: PostgreSQL-backed `DatabaseStorage` class with automatic audit trail. Uses interface pattern (`IStorage`) for flexibility.
 

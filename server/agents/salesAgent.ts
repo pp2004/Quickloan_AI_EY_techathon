@@ -1,4 +1,4 @@
-import { generateChatResponse, type ChatMessage as GeminiMessage } from "../services/gemini";
+import { generateChatResponse, type ChatMessage as OpenAIMessage } from "../services/openai";
 import type { Agent, AgentContext, AgentResponse } from "./types";
 
 function parseAmount(text: string): number | null {
@@ -72,7 +72,7 @@ Respond with JSON in this format:
 }`;
 
     try {
-      const history: GeminiMessage[] = conversationHistory.slice(-10).map(m => ({
+      const history: OpenAIMessage[] = conversationHistory.slice(-10).map(m => ({
         role: m.role === "user" ? "user" : "model",
         parts: [{ text: m.content }]
       }));
