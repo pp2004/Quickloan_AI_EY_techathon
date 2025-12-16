@@ -25,6 +25,9 @@ function dbRowToLoanApplication(row: any): LoanApplication {
     panNumber: row.panNumber,
     aadharNumber: row.aadharNumber,
     dateOfBirth: row.dateOfBirth,
+    placeOfBirth: row.placeOfBirth,
+    emailVerified: row.emailVerified ?? false,
+    phoneVerified: row.phoneVerified ?? false,
     employmentType: row.employmentType,
     monthlyIncome: row.monthlyIncome,
     requestedAmount: row.requestedAmount,
@@ -75,6 +78,9 @@ export class DatabaseStorage implements IStorage {
       panNumber: data.panNumber,
       aadharNumber: data.aadharNumber,
       dateOfBirth: data.dateOfBirth,
+      placeOfBirth: data.placeOfBirth,
+      emailVerified: data.emailVerified ?? false,
+      phoneVerified: data.phoneVerified ?? false,
       employmentType: data.employmentType,
       monthlyIncome: data.monthlyIncome,
       requestedAmount: data.requestedAmount,
@@ -122,6 +128,9 @@ export class DatabaseStorage implements IStorage {
     if (data.panNumber !== undefined) updateData.panNumber = data.panNumber;
     if (data.aadharNumber !== undefined) updateData.aadharNumber = data.aadharNumber;
     if (data.dateOfBirth !== undefined) updateData.dateOfBirth = data.dateOfBirth;
+    if (data.placeOfBirth !== undefined) updateData.placeOfBirth = data.placeOfBirth;
+    if (data.emailVerified !== undefined) updateData.emailVerified = data.emailVerified;
+    if (data.phoneVerified !== undefined) updateData.phoneVerified = data.phoneVerified;
     if (data.employmentType !== undefined) updateData.employmentType = data.employmentType;
     if (data.monthlyIncome !== undefined) updateData.monthlyIncome = data.monthlyIncome;
     if (data.requestedAmount !== undefined) updateData.requestedAmount = data.requestedAmount;
@@ -228,6 +237,9 @@ export class MemStorage implements IStorage {
       panNumber: data.panNumber,
       aadharNumber: data.aadharNumber,
       dateOfBirth: data.dateOfBirth,
+      placeOfBirth: data.placeOfBirth,
+      emailVerified: data.emailVerified ?? false,
+      phoneVerified: data.phoneVerified ?? false,
       employmentType: data.employmentType,
       monthlyIncome: data.monthlyIncome,
       requestedAmount: data.requestedAmount,

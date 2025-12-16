@@ -3,6 +3,8 @@ import { salesAgent } from "./salesAgent";
 import { verificationAgent } from "./verificationAgent";
 import { underwritingAgent } from "./underwritingAgent";
 import { sanctionAgent } from "./sanctionAgent";
+import { suggestionAgent } from "./suggestionAgent";
+import { schemeAgent } from "./schemeAgent";
 import { getDefaultStages, updateStagesForCurrentStage, type AgentContext, type AgentResponse } from "./types";
 import { processingEvents } from "../services/eventEmitter";
 
@@ -11,6 +13,7 @@ export interface OrchestratorResult {
   updatedApplication: LoanApplication;
   stages: ProcessStage[];
   currentAgent: string;
+  requiresOtp?: { type: 'email' | 'phone'; value: string };
 }
 
 export async function orchestrateConversation(
@@ -93,13 +96,53 @@ export async function orchestrateConversation(
       }
       currentAgent = "sanction";
       break;
+    case "suggestion":
+      processingEvents.emitAgentStart(application.id, "suggestion");
+      try {
+        agentResponse = await suggestionAgent.process(context);
+        processingEvents.emitAgentComplete(application.id, "suggestion");
+      } catch (error) {
+        processingEvents.emitAgentError(application.id, "suggestion", String(error));
+        throw error;
+      }
+      currentAgent = "suggestion";
+      
+      if (userMessage.toLowerCase().includes("scheme") || userMessage.toLowerCase().includes("government")) {
+        agentResponse.nextStage = "scheme";
+      }
+      break;
+    case "scheme":
+      processingEvents.emitAgentStart(application.id, "scheme");
+      try {
+        agentResponse = await schemeAgent.process(context);
+        processingEvents.emitAgentComplete(application.id, "scheme");
+      } catch (error) {
+        processingEvents.emitAgentError(application.id, "scheme", String(error));
+        throw error;
+      }
+      currentAgent = "scheme";
+      
+      if (userMessage.toLowerCase().includes("bank") || userMessage.toLowerCase().includes("recommendation")) {
+        agentResponse.nextStage = "suggestion";
+      } else if (userMessage.toLowerCase().includes("download") || userMessage.toLowerCase().includes("letter")) {
+        agentResponse.nextStage = "completed";
+      }
+      break;
     case "completed":
       agentResponse = {
         message: "Your loan application is complete! Is there anything else I can help you with?",
-        quickReplies: ["Check loan status", "Download documents", "Contact support"],
+        quickReplies: ["View Bank Recommendations", "View Government Schemes", "Download Sanction Letter", "Contact support"],
         updatedApplication: {},
       };
       currentAgent = "orchestrator";
+      
+      if (userMessage.toLowerCase().includes("recommendation") || userMessage.toLowerCase().includes("bank")) {
+        agentResponse = await suggestionAgent.process(context);
+        currentAgent = "suggestion";
+      } else if (userMessage.toLowerCase().includes("scheme") || userMessage.toLowerCase().includes("government")) {
+        agentResponse = await schemeAgent.process(context);
+        currentAgent = "scheme";
+      }
       break;
     case "rejected":
       agentResponse = {
@@ -147,5 +190,6 @@ export async function orchestrateConversation(
     updatedApplication,
     stages,
     currentAgent,
+    requiresOtp: agentResponse.requiresOtp,
   };
 }

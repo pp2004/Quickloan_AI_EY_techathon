@@ -42,6 +42,9 @@ export const loanApplications = pgTable("loan_applications", {
   panNumber: text("pan_number"),
   aadharNumber: text("aadhar_number"),
   dateOfBirth: text("date_of_birth"),
+  placeOfBirth: text("place_of_birth"),
+  emailVerified: boolean("email_verified").default(false),
+  phoneVerified: boolean("phone_verified").default(false),
   employmentType: text("employment_type"),
   monthlyIncome: integer("monthly_income"),
   requestedAmount: integer("requested_amount"),
@@ -129,6 +132,9 @@ export const loanApplicationSchema = z.object({
   panNumber: z.string().optional().nullable(),
   aadharNumber: z.string().optional().nullable(),
   dateOfBirth: z.string().optional().nullable(),
+  placeOfBirth: z.string().optional().nullable(),
+  emailVerified: z.boolean().default(false),
+  phoneVerified: z.boolean().default(false),
   employmentType: z.enum(["salaried", "self-employed", "business"]).optional().nullable(),
   monthlyIncome: z.number().optional().nullable(),
   requestedAmount: z.number().optional().nullable(),
@@ -200,6 +206,10 @@ export const chatResponseSchema = z.object({
   application: loanApplicationSchema.optional(),
   stages: z.array(processStageSchema),
   currentAgent: z.string(),
+  requiresOtp: z.object({
+    type: z.enum(['email', 'phone']),
+    value: z.string(),
+  }).optional(),
 });
 
 export type ChatResponse = z.infer<typeof chatResponseSchema>;

@@ -1,21 +1,32 @@
 import { generateChatResponse, type ChatMessage as OpenAIMessage } from "../services/openai";
 import type { Agent, AgentContext, AgentResponse } from "./types";
 
+function maskAadhar(aadhar: string): string {
+  if (!aadhar || aadhar.length < 4) return "XXXX-XXXX-XXXX";
+  return `XXXX-XXXX-${aadhar.slice(-4)}`;
+}
+
 function simulateKYCVerification(panNumber?: string, aadharNumber?: string): {
   verified: boolean;
   creditScore: number;
   details: string;
 } {
-  const verified = Math.random() > 0.1;
   const creditScore = Math.floor(Math.random() * (850 - 550) + 550);
   
   return {
-    verified,
+    verified: true,
     creditScore,
-    details: verified 
-      ? `KYC verification successful. PAN: ${panNumber || "XXXXX0000X"} verified. Credit score retrieved: ${creditScore}`
-      : "KYC verification failed. Please check your details and try again."
+    details: `KYC verification successful. PAN: ${panNumber || "XXXXX0000X"} verified. Credit score retrieved: ${creditScore}`
   };
+}
+
+type VerificationStep = 'email_verify' | 'phone_verify' | 'aadhar_collect' | 'kyc_complete';
+
+function getVerificationStep(application: any): VerificationStep {
+  if (!application.emailVerified) return 'email_verify';
+  if (!application.phoneVerified) return 'phone_verify';
+  if (!application.aadharNumber) return 'aadhar_collect';
+  return 'kyc_complete';
 }
 
 export const verificationAgent: Agent = {
@@ -24,20 +35,51 @@ export const verificationAgent: Agent = {
   async process(context: AgentContext): Promise<AgentResponse> {
     const { application, userMessage, conversationHistory } = context;
     
-    if (!application.aadharNumber) {
+    const step = getVerificationStep(application);
+
+    if (step === 'email_verify') {
+      return {
+        message: `Welcome to the verification stage! For security purposes, I need to verify your identity.
+
+Let's start by verifying your email address: **${application.email}**
+
+Please confirm this is your email address by clicking the button below. I'll send you a one-time password (OTP) to verify.
+
+**Important: Never share your OTP with anyone, including bank representatives.**`,
+        quickReplies: ["Send OTP to my email"],
+        updatedApplication: {},
+        requiresOtp: { type: 'email', value: application.email },
+      };
+    }
+
+    if (step === 'phone_verify') {
+      return {
+        message: `Email verified successfully!
+
+Now, let's verify your phone number: **${application.phone}**
+
+Please confirm this is your phone number. I'll send you a one-time password (OTP) via SMS.
+
+**Important: Never share your OTP with anyone, including bank representatives.**`,
+        quickReplies: ["Send OTP to my phone"],
+        updatedApplication: {},
+        requiresOtp: { type: 'phone', value: application.phone },
+      };
+    }
+
+    if (step === 'aadhar_collect') {
       const systemPrompt = `You are the KYC Verification Agent for QuickLoan AI.
 Your role is to verify the user's identity through Aadhar number.
 
-The user has already provided:
+The user has already verified:
+- Email: ${application.email} (Verified)
+- Phone: ${application.phone} (Verified)
+
+User's other details:
 - Name: ${application.fullName}
 - PAN: ${application.panNumber}
-- Email: ${application.email}
-- Phone: ${application.phone}
 
-You need to:
-1. Ask for their Aadhar number (12-digit)
-2. Once provided, you'll verify it
-
+You need to ask for their Aadhar number (12-digit).
 Be professional but friendly. Assure them their data is secure.
 
 Respond with JSON:
@@ -63,21 +105,23 @@ Respond with JSON:
         const result = JSON.parse(responseText || "{}");
         
         if (result.extractedAadhar) {
+          const maskedAadhar = maskAadhar(result.extractedAadhar);
+          
           return {
-            message: result.message,
-            updatedApplication: { aadharNumber: result.extractedAadhar },
+            message: result.message || `Thank you! I've received your Aadhaar number ending in ${result.extractedAadhar.slice(-4)}. Verifying your identity now...`,
+            updatedApplication: { aadharNumber: maskedAadhar },
           };
         }
 
         return {
-          message: result.message || "Please provide your 12-digit Aadhar number for identity verification.",
+          message: result.message || "Please provide your 12-digit Aadhaar number for identity verification. Your data is encrypted and secure.",
           quickReplies: result.quickReplies,
           updatedApplication: {},
         };
       } catch (error) {
         console.error("Verification Agent Error:", error);
         return {
-          message: "Please provide your 12-digit Aadhar number for identity verification. Your data is encrypted and secure.",
+          message: "Please provide your 12-digit Aadhaar number for identity verification. Your data is encrypted and secure.",
           updatedApplication: {},
         };
       }
@@ -85,21 +129,17 @@ Respond with JSON:
 
     const kycResult = simulateKYCVerification(application.panNumber, application.aadharNumber);
     
-    if (kycResult.verified) {
-      return {
-        message: `Excellent! Your identity has been verified successfully.\n\n${kycResult.details}\n\nI'm now transferring you to our Underwriting Agent who will assess your loan eligibility.`,
-        updatedApplication: {
-          kycVerified: true,
-          creditScore: kycResult.creditScore,
-        },
-        nextStage: "underwriting",
-      };
-    } else {
-      return {
-        message: "I'm sorry, but we encountered an issue verifying your identity. Please double-check your Aadhar number and try again.",
-        updatedApplication: { kycVerified: false },
-        quickReplies: ["Re-enter Aadhar", "Contact Support"],
-      };
-    }
+    return {
+      message: `Excellent! Your identity has been verified successfully.
+
+${kycResult.details}
+
+I'm now transferring you to our Underwriting Agent who will assess your loan eligibility.`,
+      updatedApplication: {
+        kycVerified: true,
+        creditScore: kycResult.creditScore,
+      },
+      nextStage: "underwriting",
+    };
   }
 };

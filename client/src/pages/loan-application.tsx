@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import type { ChatMessage, ProcessStage, LoanApplication, ChatResponse } from "@shared/schema";
@@ -7,10 +7,13 @@ import { ProcessStepper } from "@/components/ProcessStepper";
 import { AnimatedBackground } from "@/components/AnimatedBackground";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LiveTrace } from "@/components/LiveTrace";
+import { OTPVerificationDialog } from "@/components/OTPVerificationDialog";
+import { TokenMeter } from "@/components/TokenMeter";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
+import { useApplicationStore } from "@/lib/store";
 import { Wallet, Shield, Clock, ArrowRight, BarChart3 } from "lucide-react";
 
 const initialStages: ProcessStage[] = [
@@ -18,6 +21,7 @@ const initialStages: ProcessStage[] = [
   { id: "verification", name: "KYC Verification", description: "Verifying identity", status: "pending", agent: "verification" },
   { id: "underwriting", name: "Credit Check", description: "Evaluating eligibility", status: "pending", agent: "underwriting" },
   { id: "sanction", name: "Loan Offer", description: "Generating approval", status: "pending", agent: "sanction" },
+  { id: "suggestion", name: "Recommendations", description: "Bank & scheme suggestions", status: "pending", agent: "suggestion" },
 ];
 
 const welcomeMessage: ChatMessage = {
@@ -35,6 +39,23 @@ export default function LoanApplication() {
   const [applicationId, setApplicationId] = useState<string | undefined>();
   const [currentAgent, setCurrentAgent] = useState<string>("sales");
   const [application, setApplication] = useState<LoanApplication | undefined>();
+  const [otpDialogOpen, setOtpDialogOpen] = useState(false);
+  const [otpRequest, setOtpRequest] = useState<{ type: 'email' | 'phone'; value: string } | null>(null);
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
+  
+  const { syncFromApplication, setStages: setStoreStages, setCurrentAgent: setStoreAgent, setApplication: setStoreApplication } = useApplicationStore();
+
+  useEffect(() => {
+    if (application) {
+      syncFromApplication(application);
+      setStoreApplication(application);
+    }
+  }, [application, syncFromApplication, setStoreApplication]);
+
+  useEffect(() => {
+    setStoreStages(stages);
+    setStoreAgent(currentAgent);
+  }, [stages, currentAgent, setStoreStages, setStoreAgent]);
 
   const chatMutation = useMutation({
     mutationFn: async (message: string) => {
@@ -52,6 +73,11 @@ export default function LoanApplication() {
         setApplication(data.application);
         setApplicationId(data.application.id);
       }
+      if (data.requiresOtp) {
+        setOtpRequest(data.requiresOtp);
+        setPendingMessage(null);
+        setOtpDialogOpen(true);
+      }
     },
     onError: (error) => {
       const errorMessage: ChatMessage = {
@@ -64,6 +90,19 @@ export default function LoanApplication() {
       setMessages((prev) => [...prev, errorMessage]);
     },
   });
+
+  const handleOtpVerified = useCallback(() => {
+    setOtpDialogOpen(false);
+    setOtpRequest(null);
+    const successMessage: ChatMessage = {
+      id: `otp-verified-${Date.now()}`,
+      role: "assistant",
+      content: "Your verification was successful. Let's continue with your application.",
+      agent: currentAgent,
+      timestamp: Date.now(),
+    };
+    setMessages((prev) => [...prev, successMessage]);
+  }, [currentAgent]);
 
   const handleSendMessage = useCallback(
     (content: string) => {
@@ -217,6 +256,8 @@ export default function LoanApplication() {
               </Card>
             )}
 
+            <TokenMeter stages={stages.map(s => s.id)} currentStage={currentAgent} />
+
             <Card className="p-4 bg-accent/30">
               <div className="flex items-center gap-2 mb-2">
                 <Shield className="w-4 h-4 text-chart-2" />
@@ -236,6 +277,17 @@ export default function LoanApplication() {
           <p className="mt-1">Demo application for educational purposes only</p>
         </div>
       </footer>
+
+      {otpRequest && applicationId && (
+        <OTPVerificationDialog
+          open={otpDialogOpen}
+          onClose={() => setOtpDialogOpen(false)}
+          onVerified={handleOtpVerified}
+          type={otpRequest.type}
+          value={otpRequest.value}
+          applicationId={applicationId}
+        />
+      )}
     </div>
   );
 }

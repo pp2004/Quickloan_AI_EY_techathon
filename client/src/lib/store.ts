@@ -8,6 +8,18 @@ export interface Applicant {
   email?: string;
   incomeMonthly?: number;
   employmentType?: string;
+  panNumber?: string;
+  aadharNumber?: string;
+  dateOfBirth?: string;
+  placeOfBirth?: string;
+  requestedAmount?: number;
+  approvedAmount?: number;
+  loanPurpose?: string;
+  loanTenure?: number;
+  creditScore?: number;
+  interestRate?: number;
+  emi?: number;
+  status?: string;
 }
 
 export interface Address {
@@ -95,6 +107,7 @@ export interface ApplicationState {
   resetApplication: () => void;
   exportContext: () => string;
   attachToContext: (source: string, data: Record<string, unknown>) => void;
+  syncFromApplication: (app: LoanApplication) => void;
 }
 
 const initialStages: ProcessStage[] = [
@@ -102,6 +115,7 @@ const initialStages: ProcessStage[] = [
   { id: "verification", name: "KYC Verification", description: "Verifying identity", status: "pending", agent: "verification" },
   { id: "underwriting", name: "Credit Check", description: "Evaluating eligibility", status: "pending", agent: "underwriting" },
   { id: "sanction", name: "Loan Offer", description: "Generating approval", status: "pending", agent: "sanction" },
+  { id: "suggestion", name: "Recommendations", description: "Bank & scheme suggestions", status: "pending", agent: "suggestion" },
 ];
 
 const welcomeMessage: ChatMessage = {
@@ -263,6 +277,35 @@ export const useApplicationStore = create<ApplicationState>()(
             address: { ...s.address, ...data as Partial<Address> }
           }));
         }
+      },
+
+      syncFromApplication: (app) => {
+        set((state) => ({
+          applicant: {
+            ...state.applicant,
+            name: app.fullName || state.applicant.name,
+            phone: app.phone || state.applicant.phone,
+            email: app.email || state.applicant.email,
+            incomeMonthly: app.monthlyIncome || state.applicant.incomeMonthly,
+            employmentType: app.employmentType || state.applicant.employmentType,
+            panNumber: app.panNumber || state.applicant.panNumber,
+            aadharNumber: app.aadharNumber || state.applicant.aadharNumber,
+            dateOfBirth: app.dateOfBirth || state.applicant.dateOfBirth,
+            placeOfBirth: app.placeOfBirth || state.applicant.placeOfBirth,
+            requestedAmount: app.requestedAmount || state.applicant.requestedAmount,
+            approvedAmount: app.approvedAmount || state.applicant.approvedAmount,
+            loanPurpose: app.loanPurpose || state.applicant.loanPurpose,
+            loanTenure: app.loanTenure || state.applicant.loanTenure,
+            creditScore: app.creditScore || state.applicant.creditScore,
+            interestRate: app.interestRate || state.applicant.interestRate,
+            emi: app.emi || state.applicant.emi,
+            status: app.status || state.applicant.status,
+          },
+          validations: {
+            ...state.validations,
+            lastCheckedAt: new Date().toISOString(),
+          },
+        }));
       },
     }),
     {

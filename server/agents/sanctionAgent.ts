@@ -110,12 +110,11 @@ Is there anything else you'd like to know about your loan?`;
 
     return {
       message,
-      quickReplies: ["Accept and proceed", "Download sanction letter", "Ask a question"],
+      quickReplies: ["View Bank Recommendations", "View Government Schemes", "Download sanction letter"],
       updatedApplication: {
         status: "approved",
-        currentStage: "completed",
       },
-      nextStage: "completed",
+      nextStage: "suggestion",
       documentUrl: `/api/sanction-letter/${application.id}`,
       documentType: "pdf",
     };

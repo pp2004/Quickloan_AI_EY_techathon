@@ -13,6 +13,7 @@ export interface AgentResponse {
   nextStage?: string;
   documentUrl?: string;
   documentType?: "pdf" | "image";
+  requiresOtp?: { type: 'email' | 'phone'; value: string };
 }
 
 export interface Agent {
@@ -26,11 +27,12 @@ export function getDefaultStages(): ProcessStage[] {
     { id: "verification", name: "KYC Verification", description: "Verifying identity", status: "pending", agent: "verification" },
     { id: "underwriting", name: "Credit Check", description: "Evaluating eligibility", status: "pending", agent: "underwriting" },
     { id: "sanction", name: "Loan Offer", description: "Generating approval", status: "pending", agent: "sanction" },
+    { id: "suggestion", name: "Recommendations", description: "Bank & scheme suggestions", status: "pending", agent: "suggestion" },
   ];
 }
 
 export function updateStagesForCurrentStage(stages: ProcessStage[], currentStage: string): ProcessStage[] {
-  const stageOrder = ["sales", "verification", "underwriting", "sanction", "completed"];
+  const stageOrder = ["sales", "verification", "underwriting", "sanction", "suggestion", "scheme", "completed"];
   const currentIndex = stageOrder.indexOf(currentStage);
   
   return stages.map((stage, index) => {

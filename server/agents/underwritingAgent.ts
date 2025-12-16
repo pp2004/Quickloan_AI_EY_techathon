@@ -72,7 +72,103 @@ export const underwritingAgent: Agent = {
   
   async process(context: AgentContext): Promise<AgentResponse> {
     const { application, userMessage } = context;
+    const lowerMessage = userMessage.toLowerCase();
     
+    if (lowerMessage.includes("cancel") || lowerMessage.includes("no,")) {
+      return {
+        message: `I understand you'd like to cancel this application. Your application has been put on hold.
+
+If you change your mind or would like to explore different options, please feel free to start a new application.
+
+Is there anything else I can help you with?`,
+        quickReplies: ["Start new application", "Contact support"],
+        updatedApplication: {
+          status: "rejected",
+        },
+        nextStage: "rejected",
+      };
+    }
+
+    if (lowerMessage.includes("different amount") || lowerMessage.includes("smaller amount")) {
+      return {
+        message: `I understand you'd like to explore a different loan amount. 
+
+Based on your profile, you're eligible for loans ranging from Rs. 50,000 to Rs. ${((application.monthlyIncome || 50000) * 15).toLocaleString()}.
+
+What amount would work better for you?`,
+        quickReplies: [
+          `Rs. ${Math.round((application.requestedAmount || 100000) * 0.5 / 10000) * 10000}`, 
+          `Rs. ${Math.round((application.requestedAmount || 100000) * 0.75 / 10000) * 10000}`,
+          "Go back to original offer"
+        ],
+        updatedApplication: {},
+      };
+    }
+
+    if (lowerMessage.includes("yes") || lowerMessage.includes("proceed")) {
+      return {
+        message: "Excellent choice! I'm now generating your official sanction letter. Please wait a moment...",
+        updatedApplication: {},
+        nextStage: "sanction",
+      };
+    }
+
+    if (lowerMessage.includes("original offer") || lowerMessage.includes("go back")) {
+      const result = performUnderwriting({
+        creditScore: application.creditScore,
+        monthlyIncome: application.monthlyIncome,
+        requestedAmount: application.requestedAmount,
+        loanTenure: application.loanTenure,
+        employmentType: application.employmentType,
+      });
+
+      return {
+        message: `Here's your original offer again:
+
+- Approved Amount: Rs. ${result.approvedAmount.toLocaleString()}
+- Interest Rate: ${result.interestRate}% per annum
+- Monthly EMI: Rs. ${result.emi.toLocaleString()}
+- Loan Tenure: ${application.loanTenure} months
+
+Would you like to proceed with this offer?`,
+        quickReplies: ["Yes, proceed with this offer", "I need a different amount", "No, cancel application"],
+        updatedApplication: {},
+      };
+    }
+    
+    const newAmount = parseInt(userMessage.replace(/[^0-9]/g, ''));
+    if (newAmount && newAmount > 10000) {
+      const newResult = performUnderwriting({
+        creditScore: application.creditScore,
+        monthlyIncome: application.monthlyIncome,
+        requestedAmount: newAmount,
+        loanTenure: application.loanTenure,
+        employmentType: application.employmentType,
+      });
+
+      if (newResult.approved) {
+        return {
+          message: `Great! I've recalculated for the new amount:
+
+- Approved Amount: Rs. ${newResult.approvedAmount.toLocaleString()}
+- Interest Rate: ${newResult.interestRate}% per annum
+- Monthly EMI: Rs. ${newResult.emi.toLocaleString()}
+- Loan Tenure: ${application.loanTenure} months
+- Debt-to-Income Ratio: ${newResult.debtToIncomeRatio}%
+
+Would you like to proceed with this revised offer?`,
+          quickReplies: ["Yes, proceed with this offer", "Try a different amount", "No, cancel application"],
+          updatedApplication: {
+            requestedAmount: newAmount,
+            approvedAmount: newResult.approvedAmount,
+            interestRate: newResult.interestRate,
+            emi: newResult.emi,
+            debtToIncomeRatio: newResult.debtToIncomeRatio,
+          },
+        };
+      }
+    }
+
     const result = performUnderwriting({
       creditScore: application.creditScore,
       monthlyIncome: application.monthlyIncome,
@@ -107,9 +203,6 @@ Would you like to proceed with this offer? I'll generate your official sanction 
           emi: result.emi,
           debtToIncomeRatio: result.debtToIncomeRatio,
         },
-        nextStage: userMessage.toLowerCase().includes("yes") || userMessage.toLowerCase().includes("proceed") 
-          ? "sanction" 
-          : undefined,
       };
     } else {
       return {

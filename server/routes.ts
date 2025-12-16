@@ -9,6 +9,22 @@ import { processingEvents, type ProcessingEvent } from "./services/eventEmitter"
 const apiCache = new Map<string, { data: unknown; timestamp: number }>();
 const CACHE_TTL = 5 * 60 * 1000;
 
+const otpStore = new Map<string, { otp: string; expiresAt: number; type: 'email' | 'phone' }>();
+
+function generateOTP(): string {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+async function sendEmailOTP(email: string, otp: string): Promise<boolean> {
+  console.log(`[OTP] Sending email OTP ${otp} to ${email}`);
+  return true;
+}
+
+async function sendPhoneOTP(phone: string, otp: string): Promise<boolean> {
+  console.log(`[OTP] Sending SMS OTP ${otp} to ${phone}`);
+  return true;
+}
+
 function getCached<T>(key: string): T | null {
   const cached = apiCache.get(key);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
@@ -65,6 +81,7 @@ export async function registerRoutes(
         application: updatedApp,
         stages: result.stages,
         currentAgent: result.currentAgent,
+        requiresOtp: result.requiresOtp,
       });
     } catch (error) {
       console.error("Chat API Error:", error);
@@ -493,6 +510,79 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Sanction Letter Error:", error);
       res.status(500).json({ error: "Failed to generate sanction letter" });
+    }
+  });
+
+  app.post("/api/otp/send", async (req, res) => {
+    try {
+      const { type, value, applicationId } = req.body;
+      
+      if (!type || !value || !applicationId) {
+        return res.status(400).json({ error: "Missing required fields: type, value, applicationId" });
+      }
+      
+      if (type !== 'email' && type !== 'phone') {
+        return res.status(400).json({ error: "Type must be 'email' or 'phone'" });
+      }
+
+      const otp = generateOTP();
+      const key = `${applicationId}-${type}`;
+      
+      otpStore.set(key, {
+        otp,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        type
+      });
+
+      if (type === 'email') {
+        await sendEmailOTP(value, otp);
+      } else {
+        await sendPhoneOTP(value, otp);
+      }
+
+      res.json({ success: true, message: `OTP sent to ${type}` });
+    } catch (error) {
+      console.error("OTP Send Error:", error);
+      res.status(500).json({ error: "Failed to send OTP" });
+    }
+  });
+
+  app.post("/api/otp/verify", async (req, res) => {
+    try {
+      const { type, otp, applicationId } = req.body;
+      
+      if (!type || !otp || !applicationId) {
+        return res.status(400).json({ error: "Missing required fields", verified: false });
+      }
+
+      const key = `${applicationId}-${type}`;
+      const stored = otpStore.get(key);
+
+      if (!stored) {
+        return res.json({ verified: false, error: "No OTP found. Please request a new one." });
+      }
+
+      if (Date.now() > stored.expiresAt) {
+        otpStore.delete(key);
+        return res.json({ verified: false, error: "OTP expired. Please request a new one." });
+      }
+
+      if (stored.otp !== otp) {
+        return res.json({ verified: false, error: "Invalid OTP. Please try again." });
+      }
+
+      otpStore.delete(key);
+
+      const updateData = type === 'email' 
+        ? { emailVerified: true }
+        : { phoneVerified: true };
+      
+      await storage.updateApplication(applicationId, updateData);
+
+      res.json({ verified: true, message: `${type === 'email' ? 'Email' : 'Phone'} verified successfully` });
+    } catch (error) {
+      console.error("OTP Verify Error:", error);
+      res.status(500).json({ error: "Failed to verify OTP", verified: false });
     }
   });
 
