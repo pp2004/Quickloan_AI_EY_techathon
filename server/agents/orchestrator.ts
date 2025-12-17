@@ -51,7 +51,7 @@ export async function orchestrateConversation(
       processingEvents.emitAgentStart(application.id, "verification");
       try {
         agentResponse = await verificationAgent.process(context);
-        if (agentResponse.updatedApplication?.kycVerified !== undefined) {
+        if (agentResponse.updatedApplication?.kycVerified !== undefined && agentResponse.updatedApplication.kycVerified !== null) {
           processingEvents.emitKYCCheck(application.id, agentResponse.updatedApplication.kycVerified);
         }
         if (agentResponse.updatedApplication?.creditScore) {
@@ -68,11 +68,11 @@ export async function orchestrateConversation(
       processingEvents.emitAgentStart(application.id, "underwriting");
       try {
         agentResponse = await underwritingAgent.process(context);
-        if (agentResponse.updatedApplication?.underwritingPassed !== undefined) {
+        if (agentResponse.updatedApplication?.underwritingPassed !== undefined && agentResponse.updatedApplication.underwritingPassed !== null) {
           processingEvents.emitUnderwritingDecision(
             application.id, 
             agentResponse.updatedApplication.underwritingPassed,
-            agentResponse.updatedApplication.approvedAmount
+            agentResponse.updatedApplication.approvedAmount ?? undefined
           );
         }
         processingEvents.emitAgentComplete(application.id, "underwriting");
@@ -159,10 +159,74 @@ export async function orchestrateConversation(
       currentAgent = "sales";
   }
 
-  const newStage = agentResponse.nextStage || currentStage;
+  let newStage = agentResponse.nextStage || currentStage;
   
   if (newStage !== currentStage) {
     processingEvents.emitStageChange(application.id, currentStage, newStage);
+  }
+  
+  // Auto-continue to next agent when stage changes (e.g., sales -> verification)
+  // This provides seamless transition without requiring user input
+  let salesUpdates: Partial<LoanApplication> = {};
+  if (currentStage === "sales" && newStage === "verification") {
+    // Preserve all sales agent updates
+    salesUpdates = { ...agentResponse.updatedApplication };
+    
+    const updatedAppForVerification: LoanApplication = {
+      ...application,
+      ...salesUpdates,
+      currentStage: newStage,
+      updatedAt: Date.now(),
+    };
+    
+    const verificationContext: AgentContext = {
+      application: updatedAppForVerification,
+      userMessage: "Start verification",
+      conversationHistory: [...conversationHistory, {
+        id: `sales-complete-${Date.now()}`,
+        role: "assistant",
+        content: agentResponse.message,
+        agent: "sales",
+        timestamp: Date.now(),
+      }],
+    };
+    
+    processingEvents.emitAgentStart(application.id, "verification");
+    try {
+      const verificationResponse = await verificationAgent.process(verificationContext);
+      processingEvents.emitAgentComplete(application.id, "verification");
+      
+      // Combine the sales summary with verification intro
+      const combinedMessage = `${agentResponse.message}\n\n---\n\n${verificationResponse.message}`;
+      
+      // Merge both sales and verification updates
+      agentResponse = {
+        ...verificationResponse,
+        message: combinedMessage,
+        updatedApplication: {
+          ...salesUpdates,
+          ...verificationResponse.updatedApplication,
+        },
+      };
+      currentAgent = "verification";
+      
+      // Only advance stage if verification explicitly returns a next stage AND no OTP is required
+      // If OTP is required, stay in verification stage until OTP is completed
+      if (!verificationResponse.requiresOtp) {
+        const verificationNextStage = verificationResponse.nextStage || "verification";
+        if (verificationNextStage !== "verification") {
+          processingEvents.emitStageChange(application.id, "verification", verificationNextStage);
+        }
+        newStage = verificationNextStage;
+      } else {
+        // Stay in verification stage when OTP is required
+        newStage = "verification";
+      }
+    } catch (error) {
+      processingEvents.emitAgentError(application.id, "verification", String(error));
+      // If verification fails, just return sales response but keep the updates
+      agentResponse.updatedApplication = salesUpdates;
+    }
   }
   
   const updatedApplication: LoanApplication = {

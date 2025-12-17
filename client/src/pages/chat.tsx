@@ -1,9 +1,10 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { ChatMessage, ChatResponse } from "@shared/schema";
 import { ChatInterface } from "@/components/ChatInterface";
 import { ProcessStepper } from "@/components/ProcessStepper";
 import { LiveTrace } from "@/components/LiveTrace";
+import { OtpInput } from "@/components/OtpInput";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -25,6 +26,8 @@ export default function Chat() {
     address,
   } = useApplicationStore();
 
+  const [otpRequest, setOtpRequest] = useState<{ type: "email" | "phone"; value: string } | null>(null);
+
   const chatMutation = useMutation({
     mutationFn: async (message: string) => {
       const response = await apiRequest("POST", "/api/chat", {
@@ -44,6 +47,9 @@ export default function Chat() {
         setApplication(data.application);
         setApplicationId(data.application.id);
       }
+      if (data.requiresOtp) {
+        setOtpRequest(data.requiresOtp);
+      }
       setThinking(false);
     },
     onError: () => {
@@ -58,6 +64,23 @@ export default function Chat() {
       setThinking(false);
     },
   });
+
+  const handleOtpVerified = useCallback(() => {
+    setOtpRequest(null);
+    const successMessage: ChatMessage = {
+      id: `otp-verified-${Date.now()}`,
+      role: "assistant",
+      content: `Your ${otpRequest?.type === "email" ? "email" : "phone number"} has been verified successfully! Let me continue with your verification.`,
+      agent: "verification",
+      timestamp: Date.now(),
+    };
+    addMessage(successMessage);
+    chatMutation.mutate("I have verified my " + (otpRequest?.type || "email"));
+  }, [otpRequest, addMessage, chatMutation]);
+
+  const handleOtpCancel = useCallback(() => {
+    setOtpRequest(null);
+  }, []);
 
   const handleSendMessage = useCallback(
     (content: string) => {
@@ -126,9 +149,20 @@ export default function Chat() {
             isTyping={chat.isThinking}
             currentAgent={chat.currentAgent}
             onSendMessage={handleSendMessage}
-            disabled={chat.isThinking}
+            disabled={chat.isThinking || otpRequest !== null}
             className="flex-1"
           />
+          {otpRequest && chat.applicationId && (
+            <div className="p-4 border-t border-border">
+              <OtpInput
+                type={otpRequest.type}
+                value={otpRequest.value}
+                applicationId={chat.applicationId}
+                onVerified={handleOtpVerified}
+                onCancel={handleOtpCancel}
+              />
+            </div>
+          )}
         </Card>
 
         <aside className="hidden lg:flex flex-col gap-4 w-80">

@@ -17,6 +17,92 @@ const agentLabels: Record<string, string> = {
   sanction: "Sanction Agent",
 };
 
+function renderMarkdown(text: string): JSX.Element[] {
+  const lines = text.split('\n');
+  const elements: JSX.Element[] = [];
+  let unorderedListItems: string[] = [];
+  let orderedListItems: string[] = [];
+
+  const processInlineMarkdown = (line: string): JSX.Element => {
+    const parts: (string | JSX.Element)[] = [];
+    let remaining = line;
+    let keyIndex = 0;
+
+    while (remaining.length > 0) {
+      const boldMatch = remaining.match(/\*\*(.+?)\*\*/);
+      if (boldMatch && boldMatch.index !== undefined) {
+        if (boldMatch.index > 0) {
+          parts.push(remaining.substring(0, boldMatch.index));
+        }
+        parts.push(<strong key={keyIndex++}>{boldMatch[1]}</strong>);
+        remaining = remaining.substring(boldMatch.index + boldMatch[0].length);
+      } else {
+        parts.push(remaining);
+        break;
+      }
+    }
+
+    return <>{parts}</>;
+  };
+
+  const flushUnorderedList = () => {
+    if (unorderedListItems.length > 0) {
+      elements.push(
+        <ul key={`ul-${elements.length}`} className="list-disc pl-5 space-y-1 my-2">
+          {unorderedListItems.map((item, i) => (
+            <li key={i}>{processInlineMarkdown(item)}</li>
+          ))}
+        </ul>
+      );
+      unorderedListItems = [];
+    }
+  };
+
+  const flushOrderedList = () => {
+    if (orderedListItems.length > 0) {
+      elements.push(
+        <ol key={`ol-${elements.length}`} className="list-decimal pl-5 space-y-1 my-2">
+          {orderedListItems.map((item, i) => (
+            <li key={i}>{processInlineMarkdown(item)}</li>
+          ))}
+        </ol>
+      );
+      orderedListItems = [];
+    }
+  };
+
+  const flushLists = () => {
+    flushUnorderedList();
+    flushOrderedList();
+  };
+
+  lines.forEach((line, i) => {
+    const trimmedLine = line.trim();
+    
+    if (trimmedLine.startsWith('- ') || trimmedLine.startsWith('* ')) {
+      flushOrderedList();
+      unorderedListItems.push(trimmedLine.substring(2));
+    } else if (trimmedLine.match(/^\d+\.\s/)) {
+      flushUnorderedList();
+      orderedListItems.push(trimmedLine.replace(/^\d+\.\s/, ''));
+    } else {
+      flushLists();
+      if (trimmedLine === '') {
+        elements.push(<br key={`br-${i}`} />);
+      } else {
+        elements.push(
+          <span key={`line-${i}`} className="block">
+            {processInlineMarkdown(trimmedLine)}
+          </span>
+        );
+      }
+    }
+  });
+
+  flushLists();
+  return elements;
+}
+
 export function ChatMessage({ message, className }: ChatMessageProps) {
   const isUser = message.role === "user";
   const agentLabel = message.agent ? agentLabels[message.agent] || message.agent : "AI Assistant";
@@ -52,9 +138,13 @@ export function ChatMessage({ message, className }: ChatMessageProps) {
               : "bg-card border border-card-border rounded-bl-sm"
           )}
         >
-          <p className="text-sm whitespace-pre-wrap" data-testid={`message-content-${message.id}`}>
-            {message.content}
-          </p>
+          <div className="text-sm" data-testid={`message-content-${message.id}`}>
+            {isUser ? (
+              <p className="whitespace-pre-wrap">{message.content}</p>
+            ) : (
+              renderMarkdown(message.content)
+            )}
+          </div>
         </div>
         {message.documentUrl && message.documentType && (
           <DocumentPreview
