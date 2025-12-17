@@ -21,6 +21,14 @@ export interface OpenAIChatOptions {
   history?: ChatMessage[];
   jsonResponse?: boolean;
   maxRetries?: number;
+  timeoutMs?: number;
+}
+
+export class TimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Request timed out after ${timeoutMs}ms`);
+    this.name = 'TimeoutError';
+  }
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -35,7 +43,7 @@ export async function generateChatResponse(
     throw new Error("OpenAI not configured - OPENAI_API_KEY required");
   }
 
-  const { systemInstruction, history = [], jsonResponse = false, maxRetries = 3 } = options;
+  const { systemInstruction, history = [], jsonResponse = false, maxRetries = 3, timeoutMs = 30000 } = options;
 
   const messages: OpenAI.ChatCompletionMessageParam[] = [];
   
@@ -55,21 +63,31 @@ export async function generateChatResponse(
   let lastError: unknown = null;
   
   for (let attempt = 0; attempt < maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    
     try {
       const response = await client.chat.completions.create({
         model: "gpt-4o-mini",
         messages,
         ...(jsonResponse && { response_format: { type: "json_object" } }),
-      });
+      }, { signal: controller.signal });
 
+      clearTimeout(timeoutId);
       return response.choices[0]?.message?.content || "";
     } catch (error: unknown) {
+      clearTimeout(timeoutId);
       lastError = error;
-      const errorObj = error as { status?: number };
+      const errorObj = error as { status?: number; message?: string; name?: string };
       
-      if (errorObj.status === 429) {
+      // Check for abort/timeout or rate limit
+      const isAborted = errorObj.name === 'AbortError' || controller.signal.aborted;
+      const isRateLimited = errorObj.status === 429;
+      
+      if (isRateLimited || isAborted) {
         const retryDelay = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
-        console.log(`[OpenAI] Rate limited, retrying in ${Math.round(retryDelay)}ms (attempt ${attempt + 1}/${maxRetries})`);
+        const reason = isRateLimited ? 'Rate limited' : 'Timed out';
+        console.log(`[OpenAI] ${reason}, retrying in ${Math.round(retryDelay)}ms (attempt ${attempt + 1}/${maxRetries})`);
         await sleep(retryDelay);
         continue;
       }
@@ -78,7 +96,8 @@ export async function generateChatResponse(
     }
   }
   
-  throw lastError;
+  // All retries exhausted - throw a timeout error that can be caught by caller
+  throw new TimeoutError(timeoutMs);
 }
 
 export async function generateContent(prompt: string): Promise<string> {
